@@ -1,0 +1,5 @@
+torch
+transformers
+sentencepiece
+psycopg2-binary
+flask
