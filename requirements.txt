@@ -3,3 +3,5 @@ transformers
 sentencepiece
 psycopg2-binary
 flask
+requests
+einops
