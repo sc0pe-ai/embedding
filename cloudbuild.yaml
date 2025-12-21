@@ -1,0 +1,12 @@
+steps:
+  - name: gcr.io/cloud-builders/gcloud
+    args:
+      - functions
+      - deploy
+      - my_function_name
+      - --runtime=python311
+      - --trigger-http
+      - --region=us-central1
+      - --source=.
+      - --entry-point=main
+      - --allow-unauthenticated
