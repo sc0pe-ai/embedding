@@ -13,9 +13,13 @@ COPY requirements.txt .
 RUN pip install --no-cache-dir --upgrade pip && \
     pip install --no-cache-dir -r requirements.txt
 
+# Pre-download the model during build to avoid rate limits at runtime
+COPY scripts/download_model.py .
+RUN python download_model.py || echo "Model download failed, will download at runtime"
+
 COPY . .
 
 ENV PORT=8080
 
 # Use the virtual environment's Python interpreter
-CMD ["/app/venv/bin/python", "main.py"]
+CMD ["/app/venv/bin/python", "app/routes.py"]

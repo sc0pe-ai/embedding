@@ -28,5 +28,5 @@ echo "  curl -X POST http://localhost:8080/embed/file -F 'file=@opencve_cdc.json
 echo ""
 
 # Run the server
-python main.py
+python app/routes.py
 

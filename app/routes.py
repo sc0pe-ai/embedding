@@ -1,9 +1,15 @@
 import os
 import json
 import shutil
+import time
 import torch
 from flask import Flask, jsonify, request
 from transformers import AutoTokenizer, AutoModel
+
+try:
+    from huggingface_hub.errors import HfHubHTTPError
+except ImportError:
+    HfHubHTTPError = Exception  # Fallback if not available
 
 app = Flask(__name__)
 
@@ -49,7 +55,7 @@ def initialize_model():
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
     print("Using device:", device)
     
-    max_retries = 2
+    max_retries = 3
     for attempt in range(max_retries):
         try:
             print(f"Loading tokenizer (attempt {attempt + 1}/{max_retries})...")
@@ -70,12 +76,33 @@ def initialize_model():
             return  # Success!
             
         except (FileNotFoundError, OSError) as e:
-            if attempt < max_retries - 1:
+            error_str = str(e)
+            # Check if it's a rate limit error (429)
+            if "429" in error_str or "Too Many Requests" in error_str or "rate limit" in error_str.lower():
+                wait_time = (2 ** attempt) * 60  # Exponential backoff: 60s, 120s, 240s
+                if attempt < max_retries - 1:
+                    print(f"Rate limited (429). Waiting {wait_time}s before retry...")
+                    time.sleep(wait_time)
+                else:
+                    print(f"Rate limited after {max_retries} attempts. Model may be cached from build.")
+                    raise
+            elif attempt < max_retries - 1:
                 print(f"Error loading model: {e}")
                 print("Clearing cache and retrying...")
                 clear_huggingface_cache(MODEL_NAME)
             else:
                 print(f"Failed to load model after {max_retries} attempts")
+                raise
+        except HfHubHTTPError as e:
+            if hasattr(e, 'response') and e.response.status_code == 429:  # Rate limit
+                wait_time = (2 ** attempt) * 60  # Exponential backoff: 60s, 120s, 240s
+                if attempt < max_retries - 1:
+                    print(f"Rate limited (429). Waiting {wait_time}s before retry...")
+                    time.sleep(wait_time)
+                else:
+                    print(f"Rate limited after {max_retries} attempts. Model may be cached from build.")
+                    raise
+            else:
                 raise
 
 
@@ -396,11 +423,12 @@ try:
 except Exception as e:
     print(f"ERROR: Model initialization failed: {e}")
     print("Server will start but embedding endpoints will not work until model is loaded.")
-    raise  # Re-raise to fail fast in production
+    # Don't raise - allow server to start and retry later
+    # The model may be in cache from Docker build, so it should work on next request
 
 
 if __name__ == "__main__":
     port = int(os.environ.get("PORT", 8080))
     print(f"Starting Flask server on port {port}...")
     app.run(host="0.0.0.0", port=port)
-    
+

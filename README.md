@@ -29,7 +29,7 @@ pip install -r requirements.txt
 ### 3. Run the Flask server
 
 ```bash
-python main.py
+python app/routes.py
 ```
 
 The server will start on `http://localhost:8080`. 
@@ -140,7 +140,7 @@ chmod +x upload_file.sh
 export EMBEDDING_SERVICE_URL="https://your-service-url.run.app"
 
 # Use upload mode
-python3 process_jsonl.py opencve_cdc.jsonl --upload
+python3 scripts/process_jsonl.py opencve_cdc.jsonl --upload
 ```
 
 ### Option 2: Batch Processing (for large files or custom batching)
@@ -150,10 +150,10 @@ python3 process_jsonl.py opencve_cdc.jsonl --upload
 export EMBEDDING_SERVICE_URL="https://your-service-url.run.app"
 
 # Process file in batches
-python3 process_jsonl.py opencve_cdc.jsonl
+python3 scripts/process_jsonl.py opencve_cdc.jsonl
 
 # Process limited items
-python3 process_jsonl.py opencve_cdc.jsonl 10
+python3 scripts/process_jsonl.py opencve_cdc.jsonl 10
 ```
 
 ## Deployment to GCP Cloud Run
