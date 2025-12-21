@@ -16,7 +16,6 @@ tokenizer = None
 model = None
 device = None
 
-
 def clear_huggingface_cache(model_name: str):
     """Clear corrupted Hugging Face cache for a specific model"""
     import os
