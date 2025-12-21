@@ -171,244 +171,159 @@ def build_document(cve: dict) -> str:
     return "\n".join(parts)
 
 
-@app.route("/", methods=["GET"])
-def health_check():
-    """Health check endpoint"""
-    return jsonify({
-        "status": "ok",
-        "message": "service is running",
-        "model_loaded": model is not None
-    })
-
-
-@app.route("/embed", methods=["POST"])
-def embed_text():
-    """Embed a single text or batch of texts"""
+@app.route("/", methods=["GET", "POST"])
+def main():
+    """Main endpoint - GET for health check, POST for all embedding processing"""
+    # Handle GET request (health check)
+    if request.method == "GET":
+        return jsonify({
+            "status": "ok",
+            "message": "service is running",
+            "model_loaded": model is not None
+        })
+    
+    # Handle POST request (embeddings)
     if model is None or tokenizer is None:
         return jsonify({"error": "Model not initialized"}), 503
     
     try:
-        data = request.get_json()
-        
-        if not data:
-            return jsonify({"error": "No JSON data provided"}), 400
-        
-        # Handle single text
-        if "text" in data:
-            texts = [data["text"]]
-        # Handle batch of texts
-        elif "texts" in data:
-            texts = data["texts"]
-            if not isinstance(texts, list):
-                return jsonify({"error": "texts must be a list"}), 400
-        else:
-            return jsonify({"error": "Must provide 'text' or 'texts' field"}), 400
-        
-        if not texts:
-            return jsonify({"error": "No texts provided"}), 400
-        
-        # Generate embeddings
-        embeddings = embed_batch(texts)
-        
-        response = {
-            "embeddings": embeddings,
-            "count": len(embeddings),
-            "dimension": len(embeddings[0]) if embeddings else 0
-        }
-        
-        return jsonify(response), 200
-        
-    except Exception as e:
-        return jsonify({"error": str(e)}), 500
-
-
-@app.route("/embed/cve", methods=["POST"])
-def embed_cve():
-    """Embed a CVE event (normalized and structured)"""
-    if model is None or tokenizer is None:
-        return jsonify({"error": "Model not initialized"}), 503
-    
-    try:
-        data = request.get_json()
-        
-        if not data:
-            return jsonify({"error": "No JSON data provided"}), 400
-        
-        # Normalize CVE data
-        cve = normalize_cve(data)
-        
-        if cve["is_deleted"]:
-            return jsonify({"error": "CVE is marked as deleted"}), 400
-        
-        if not cve["description"]:
-            return jsonify({"error": "CVE description is required"}), 400
-        
-        # Build document and embed
-        document = build_document(cve)
-        embeddings = embed_batch([document])
-        
-        response = {
-            "cve_id": cve["cve_id"],
-            "document": document,
-            "embedding": embeddings[0],
-            "dimension": len(embeddings[0]) if embeddings else 0
-        }
-        
-        return jsonify(response), 200
-        
-    except Exception as e:
-        return jsonify({"error": str(e)}), 500
-
-
-@app.route("/embed/batch-cve", methods=["POST"])
-def embed_batch_cve():
-    """Embed a batch of CVE events"""
-    if model is None or tokenizer is None:
-        return jsonify({"error": "Model not initialized"}), 503
-    
-    try:
-        data = request.get_json()
-        
-        if not data:
-            return jsonify({"error": "No JSON data provided"}), 400
-        
-        if "events" not in data or not isinstance(data["events"], list):
-            return jsonify({"error": "Must provide 'events' as a list"}), 400
-        
         documents = []
         cve_meta = []
-        
-        for event in data["events"]:
-            cve = normalize_cve(event)
-            
-            if cve["is_deleted"]:
-                continue
-            
-            if not cve["description"]:
-                continue
-            
-            document = build_document(cve)
-            documents.append(document)
-            cve_meta.append({
-                "cve_id": cve["cve_id"],
-                "title": cve["title"]
-            })
-        
-        if not documents:
-            return jsonify({"error": "No valid CVE documents to process"}), 400
-        
-        # Process in batches
-        all_embeddings = []
-        for i in range(0, len(documents), BATCH_SIZE):
-            batch = documents[i:i + BATCH_SIZE]
-            embeddings = embed_batch(batch)
-            all_embeddings.extend(embeddings)
-        
-        response = {
-            "results": [
-                {
-                    "cve_id": meta["cve_id"],
-                    "title": meta["title"],
-                    "embedding": emb,
-                    "dimension": len(emb)
-                }
-                for meta, emb in zip(cve_meta, all_embeddings)
-            ],
-            "count": len(all_embeddings)
-        }
-        
-        return jsonify(response), 200
-        
-    except Exception as e:
-        return jsonify({"error": str(e)}), 500
-
-
-@app.route("/embed/file", methods=["POST"])
-def embed_file():
-    """Process a JSONL file upload and return embeddings"""
-    if model is None or tokenizer is None:
-        return jsonify({"error": "Model not initialized"}), 503
-    
-    try:
-        # Check if file was uploaded
-        if 'file' not in request.files:
-            return jsonify({"error": "No file provided. Use 'file' field in multipart/form-data"}), 400
-        
-        file = request.files['file']
-        
-        if file.filename == '':
-            return jsonify({"error": "No file selected"}), 400
-        
-        # Read JSONL file
-        events = []
         skipped = 0
         
-        for line_num, line in enumerate(file.stream, start=1):
-            line = line.decode('utf-8').strip()
-            if not line:
-                continue
-            
-            try:
-                event = json.loads(line)
+        # Check if file was uploaded (multipart/form-data)
+        if 'file' in request.files:
+            file = request.files['file']
+            if file.filename != '':
+                # Process JSONL file
+                events = []
+                skipped = 0
                 
-                # Skip deleted events
-                if event.get("source_metadata", {}).get("is_deleted", False):
-                    skipped += 1
-                    continue
+                for line_num, line in enumerate(file.stream, start=1):
+                    line = line.decode('utf-8').strip()
+                    if not line:
+                        continue
+                    
+                    try:
+                        event = json.loads(line)
+                        if event.get("source_metadata", {}).get("is_deleted", False):
+                            skipped += 1
+                            continue
+                        if not event.get("payload", {}).get("description"):
+                            skipped += 1
+                            continue
+                        events.append(event)
+                    except json.JSONDecodeError as e:
+                        print(f"Skipping malformed line {line_num}: {e}")
+                        skipped += 1
+                        continue
                 
-                # Skip events without description
-                payload = event.get("payload", {})
-                if not payload.get("description"):
-                    skipped += 1
-                    continue
+                if not events:
+                    return jsonify({
+                        "error": "No valid CVE events found in file",
+                        "skipped": skipped
+                    }), 400
                 
-                events.append(event)
-            except json.JSONDecodeError as e:
-                print(f"Skipping malformed line {line_num}: {e}")
-                skipped += 1
-                continue
+                # Process CVE events from file
+                for event in events:
+                    cve = normalize_cve(event)
+                    document = build_document(cve)
+                    documents.append(document)
+                    cve_meta.append({
+                        "cve_id": cve["cve_id"],
+                        "title": cve["title"]
+                    })
         
-        if not events:
+        # Check for JSON data
+        elif request.is_json:
+            data = request.get_json()
+            
+            if not data:
+                return jsonify({"error": "No data provided"}), 400
+            
+            # Handle plain text embeddings
+            if "text" in data:
+                texts = [data["text"]]
+                embeddings = embed_batch(texts)
+                return jsonify({
+                    "embeddings": embeddings,
+                    "count": len(embeddings),
+                    "dimension": len(embeddings[0]) if embeddings else 0
+                }), 200
+            
+            elif "texts" in data:
+                texts = data["texts"]
+                if not isinstance(texts, list):
+                    return jsonify({"error": "texts must be a list"}), 400
+                embeddings = embed_batch(texts)
+                return jsonify({
+                    "embeddings": embeddings,
+                    "count": len(embeddings),
+                    "dimension": len(embeddings[0]) if embeddings else 0
+                }), 200
+            
+            # Handle CVE events (single or batch)
+            elif "payload" in data or "events" in data:
+                if "events" in data:
+                    # Batch CVE events
+                    events = data["events"]
+                    if not isinstance(events, list):
+                        return jsonify({"error": "events must be a list"}), 400
+                else:
+                    # Single CVE event
+                    events = [data]
+                
+                for event in events:
+                    cve = normalize_cve(event)
+                    if cve["is_deleted"]:
+                        continue
+                    if not cve["description"]:
+                        continue
+                    document = build_document(cve)
+                    documents.append(document)
+                    cve_meta.append({
+                        "cve_id": cve["cve_id"],
+                        "title": cve["title"]
+                    })
+                
+                if not documents:
+                    return jsonify({"error": "No valid CVE documents to process"}), 400
+            else:
+                return jsonify({
+                    "error": "Invalid request. Provide: 'file' (multipart), 'text'/'texts' (JSON), or CVE events (JSON)"
+                }), 400
+        else:
             return jsonify({
-                "error": "No valid CVE events found in file",
-                "skipped": skipped
+                "error": "No file or JSON data provided. Use multipart/form-data with 'file' field or JSON with 'text'/'texts'/'events'"
             }), 400
         
-        # Process events using existing batch logic
-        documents = []
-        cve_meta = []
+        # Process documents in batches (for CVE events from file or JSON)
+        if documents:
+            all_embeddings = []
+            for i in range(0, len(documents), BATCH_SIZE):
+                batch = documents[i:i + BATCH_SIZE]
+                embeddings = embed_batch(batch)
+                all_embeddings.extend(embeddings)
+            
+            response = {
+                "results": [
+                    {
+                        "cve_id": meta["cve_id"],
+                        "title": meta["title"],
+                        "embedding": emb,
+                        "dimension": len(emb)
+                    }
+                    for meta, emb in zip(cve_meta, all_embeddings)
+                ],
+                "count": len(all_embeddings)
+            }
+            
+            if skipped > 0:
+                response["skipped"] = skipped
+            
+            return jsonify(response), 200
         
-        for event in events:
-            cve = normalize_cve(event)
-            document = build_document(cve)
-            documents.append(document)
-            cve_meta.append({
-                "cve_id": cve["cve_id"],
-                "title": cve["title"]
-            })
-        
-        # Process in batches
-        all_embeddings = []
-        for i in range(0, len(documents), BATCH_SIZE):
-            batch = documents[i:i + BATCH_SIZE]
-            embeddings = embed_batch(batch)
-            all_embeddings.extend(embeddings)
-        
-        response = {
-            "results": [
-                {
-                    "cve_id": meta["cve_id"],
-                    "title": meta["title"],
-                    "embedding": emb,
-                    "dimension": len(emb)
-                }
-                for meta, emb in zip(cve_meta, all_embeddings)
-            ],
-            "count": len(all_embeddings),
-            "skipped": skipped
-        }
-        
-        return jsonify(response), 200
+        return jsonify({"error": "No data to process"}), 400
         
     except Exception as e:
         return jsonify({"error": str(e)}), 500
