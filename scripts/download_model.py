@@ -7,16 +7,23 @@ import sys
 from transformers import AutoTokenizer, AutoModel
 
 MODEL_NAME = "jinaai/jina-embeddings-v3"
+# Use explicit cache directory that will be accessible at runtime
+CACHE_DIR = "/app/.cache/huggingface"
 
 print(f"Downloading model: {MODEL_NAME}")
+print(f"Using cache directory: {CACHE_DIR}")
 print("This may take several minutes...")
+
+# Ensure cache directory exists
+os.makedirs(CACHE_DIR, exist_ok=True)
 
 try:
     # Download tokenizer
     print("Downloading tokenizer...")
     tokenizer = AutoTokenizer.from_pretrained(
         MODEL_NAME,
-        trust_remote_code=True
+        trust_remote_code=True,
+        cache_dir=CACHE_DIR
     )
     print("✓ Tokenizer downloaded")
     
@@ -24,7 +31,8 @@ try:
     print("Downloading model...")
     model = AutoModel.from_pretrained(
         MODEL_NAME,
-        trust_remote_code=True
+        trust_remote_code=True,
+        cache_dir=CACHE_DIR
     )
     print("✓ Model downloaded")
     

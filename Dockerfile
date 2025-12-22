@@ -14,8 +14,9 @@ RUN pip install --no-cache-dir --upgrade pip && \
     pip install --no-cache-dir -r requirements.txt
 
 # Pre-download the model during build to avoid rate limits at runtime
+# Use the venv Python to ensure cache is in the right location
 COPY scripts/download_model.py .
-RUN python download_model.py || echo "Model download failed, will download at runtime"
+RUN /app/venv/bin/python download_model.py || echo "Model download failed, will download at runtime"
 
 COPY . .
 

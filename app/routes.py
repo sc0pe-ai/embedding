@@ -16,6 +16,8 @@ app = Flask(__name__)
 # Configuration
 MODEL_NAME = "jinaai/jina-embeddings-v3"
 BATCH_SIZE = 8
+# Use explicit cache directory (same as build time)
+CACHE_DIR = "/app/.cache/huggingface"
 
 # Global variables for model and tokenizer
 tokenizer = None
@@ -58,16 +60,23 @@ def initialize_model():
     max_retries = 3
     for attempt in range(max_retries):
         try:
-            print(f"Loading tokenizer (attempt {attempt + 1}/{max_retries})...")
+            # First attempt: try to load from cache only (if model was downloaded during build)
+            local_files_only = (attempt == 0)
+            
+            print(f"Loading tokenizer (attempt {attempt + 1}/{max_retries}, local_files_only={local_files_only})...")
             tokenizer = AutoTokenizer.from_pretrained(
                 MODEL_NAME,
-                trust_remote_code=True
+                trust_remote_code=True,
+                local_files_only=local_files_only,
+                cache_dir=CACHE_DIR
             )
             
-            print(f"Loading model (attempt {attempt + 1}/{max_retries})...")
+            print(f"Loading model (attempt {attempt + 1}/{max_retries}, local_files_only={local_files_only})...")
             model = AutoModel.from_pretrained(
                 MODEL_NAME,
-                trust_remote_code=True
+                trust_remote_code=True,
+                local_files_only=local_files_only,
+                cache_dir=CACHE_DIR
             ).to(device).half()
             
             model.eval()
@@ -75,8 +84,15 @@ def initialize_model():
             print("Model loaded and ready")
             return  # Success!
             
-        except (FileNotFoundError, OSError) as e:
+        except (FileNotFoundError, OSError, ValueError) as e:
+            # ValueError can occur when local_files_only=True but files aren't found
             error_str = str(e)
+            
+            # If we tried local_files_only and it failed, retry without it
+            if attempt == 0 and ("not found" in error_str.lower() or "local_files_only" in error_str.lower()):
+                print("Model not found in cache, will try downloading on next attempt...")
+                continue  # Retry without local_files_only
+            
             # Check if it's a rate limit error (429)
             if "429" in error_str or "Too Many Requests" in error_str or "rate limit" in error_str.lower():
                 wait_time = (2 ** attempt) * 60  # Exponential backoff: 60s, 120s, 240s
