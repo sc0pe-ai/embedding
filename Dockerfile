@@ -2,6 +2,10 @@ FROM python:3.11-slim
 
 WORKDIR /app
 
+# Accept HF_TOKEN as build argument (optional, for authenticated downloads)
+ARG HF_TOKEN
+ENV HF_TOKEN=${HF_TOKEN}
+
 # Create virtual environment
 RUN python -m venv /app/venv
 

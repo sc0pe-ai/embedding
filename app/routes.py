@@ -11,13 +11,72 @@ try:
 except ImportError:
     HfHubHTTPError = Exception  # Fallback if not available
 
+# Load .env file for local development
+try:
+    from dotenv import load_dotenv
+    load_dotenv()
+except ImportError:
+    pass  # dotenv not available, that's okay
+
 app = Flask(__name__)
 
 # Configuration
 MODEL_NAME = "jinaai/jina-embeddings-v3"
 BATCH_SIZE = 8
-# Use explicit cache directory (same as build time)
-CACHE_DIR = "/app/.cache/huggingface"
+# Use explicit cache directory in Docker, default cache locally
+# Check if we're in Docker (app directory exists) or use default Hugging Face cache
+if os.path.exists("/app"):
+    CACHE_DIR = "/app/.cache/huggingface"
+else:
+    # Local development - use default Hugging Face cache location
+    CACHE_DIR = None  # None means use default ~/.cache/huggingface
+
+# Get Hugging Face token from environment or GCP Secrets Manager
+def get_hf_token():
+    """Get Hugging Face token from environment variable or GCP Secrets Manager"""
+    # First, try environment variable (works for local .env file)
+    token = os.environ.get("HF_TOKEN") or os.environ.get("HF_HTOKEN")
+    
+    if token:
+        return token
+    
+    # If not found and running on GCP, try Secrets Manager
+    if os.environ.get("GOOGLE_CLOUD_PROJECT") or os.path.exists("/var/run/secrets/google"):
+        try:
+            from google.cloud import secretmanager
+            
+            project_id = os.environ.get("GOOGLE_CLOUD_PROJECT")
+            if not project_id:
+                # Try to get from metadata server
+                import requests
+                try:
+                    project_id = requests.get(
+                        "http://metadata.google.internal/computeMetadata/v1/project/project-id",
+                        headers={"Metadata-Flavor": "Google"},
+                        timeout=2
+                    ).text
+                except:
+                    return None
+            
+            secret_name = "HF_HTOKEN"  # Your secret name in Secrets Manager
+            client = secretmanager.SecretManagerServiceClient()
+            name = f"projects/{project_id}/secrets/{secret_name}/versions/latest"
+            
+            response = client.access_secret_version(request={"name": name})
+            return response.payload.data.decode("UTF-8")
+        except Exception as e:
+            print(f"Warning: Could not load HF token from Secrets Manager: {e}")
+            return None
+    
+    return None
+
+HF_TOKEN = get_hf_token()
+if HF_TOKEN:
+    print("✓ Hugging Face token loaded")
+    # Set as environment variable for transformers library
+    os.environ["HF_TOKEN"] = HF_TOKEN
+else:
+    print("⚠ No Hugging Face token found (will use anonymous access)")
 
 # Global variables for model and tokenizer
 tokenizer = None
@@ -26,14 +85,19 @@ device = None
 
 def clear_huggingface_cache(model_name: str):
     """Clear corrupted Hugging Face cache for a specific model"""
-    import os
     from pathlib import Path
     
-    cache_dir = Path.home() / ".cache" / "huggingface"
+    # Use CACHE_DIR if set (Docker), otherwise use default location (local)
+    if CACHE_DIR:
+        cache_dir = Path(CACHE_DIR)
+    else:
+        cache_dir = Path.home() / ".cache" / "huggingface"
+    
     model_cache = cache_dir / "hub" / f"models--{model_name.replace('/', '--')}"
     transformers_modules = cache_dir / "modules" / "transformers_modules" / model_name.replace("/", "_")
     
     print(f"Clearing cache for {model_name}...")
+    print(f"Cache directory: {cache_dir}")
     
     if model_cache.exists():
         print(f"Removing model cache: {model_cache}")
@@ -63,20 +127,33 @@ def initialize_model():
             # First attempt: try to load from cache only (if model was downloaded during build)
             local_files_only = (attempt == 0)
             
+            # Prepare kwargs for model loading
+            load_kwargs = {
+                "trust_remote_code": True,
+                "local_files_only": local_files_only
+            }
+            
+            # Only set cache_dir if we have an explicit one (Docker), otherwise use default
+            if CACHE_DIR:
+                # Ensure cache directory exists
+                os.makedirs(CACHE_DIR, exist_ok=True)
+                load_kwargs["cache_dir"] = CACHE_DIR
+            
+            # Add token if available (helps with rate limits if download is needed)
+            if HF_TOKEN and not local_files_only:
+                load_kwargs["token"] = HF_TOKEN
+            
             print(f"Loading tokenizer (attempt {attempt + 1}/{max_retries}, local_files_only={local_files_only})...")
+            print(f"Cache directory: {CACHE_DIR or 'default (~/.cache/huggingface)'}")
             tokenizer = AutoTokenizer.from_pretrained(
                 MODEL_NAME,
-                trust_remote_code=True,
-                local_files_only=local_files_only,
-                cache_dir=CACHE_DIR
+                **load_kwargs
             )
             
             print(f"Loading model (attempt {attempt + 1}/{max_retries}, local_files_only={local_files_only})...")
             model = AutoModel.from_pretrained(
                 MODEL_NAME,
-                trust_remote_code=True,
-                local_files_only=local_files_only,
-                cache_dir=CACHE_DIR
+                **load_kwargs
             ).to(device).half()
             
             model.eval()
@@ -84,13 +161,14 @@ def initialize_model():
             print("Model loaded and ready")
             return  # Success!
             
-        except (FileNotFoundError, OSError, ValueError) as e:
-            # ValueError can occur when local_files_only=True but files aren't found
+        except (FileNotFoundError, OSError, ValueError, AttributeError) as e:
+            # ValueError/AttributeError can occur when local_files_only=True but files aren't found
+            # AttributeError can happen with 'NoneType' errors when cache isn't properly set up
             error_str = str(e)
             
             # If we tried local_files_only and it failed, retry without it
-            if attempt == 0 and ("not found" in error_str.lower() or "local_files_only" in error_str.lower()):
-                print("Model not found in cache, will try downloading on next attempt...")
+            if attempt == 0 and ("not found" in error_str.lower() or "local_files_only" in error_str.lower() or "NoneType" in error_str or "endswith" in error_str):
+                print(f"Model not found in cache (error: {error_str[:100]}), will try downloading on next attempt...")
                 continue  # Retry without local_files_only
             
             # Check if it's a rate limit error (429)
