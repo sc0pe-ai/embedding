@@ -1,9 +1,6 @@
-torch
-transformers
-sentencepiece
+fastembed
 psycopg2-binary
 flask
 requests
-einops
 python-dotenv
 google-cloud-secret-manager

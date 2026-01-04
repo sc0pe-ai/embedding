@@ -1,6 +1,6 @@
 # Embedding Service
 
-A Flask-based embedding service using Jina AI embeddings v3 model, designed to run on GCP Cloud Run.
+A Flask-based embedding service using FastEmbed with Jina AI embeddings v2-base-code model, designed to run on GCP Cloud Run.
 
 ## Local Development Setup
 
@@ -24,7 +24,7 @@ pip install --upgrade pip
 pip install -r requirements.txt
 ```
 
-**Note:** The first installation may take several minutes as it downloads PyTorch and transformers libraries.
+**Note:** The first installation will download FastEmbed and its dependencies. The model will be downloaded on first use (or during Docker build).
 
 ### 3. Run the Flask server
 
@@ -34,7 +34,7 @@ python app/routes.py
 
 The server will start on `http://localhost:8080`. 
 
-**Important:** On the first request, the model will be downloaded from Hugging Face (this can take 5-10 minutes and requires ~2GB of disk space). Subsequent requests will be faster as the model is cached.
+**Important:** On the first request, the model will be downloaded and cached (this may take a few minutes). Subsequent requests will be faster as the model is cached. The model uses FastEmbed which is optimized for fast inference with ONNX Runtime.
 
 ### 4. Test the service
 

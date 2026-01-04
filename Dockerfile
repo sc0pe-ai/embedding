@@ -2,7 +2,7 @@ FROM python:3.11-slim
 
 WORKDIR /app
 
-# Accept HF_TOKEN as build argument (optional, for authenticated downloads)
+# HF_TOKEN may not be needed for FastEmbed with public models, but keeping for compatibility
 ARG HF_TOKEN
 ENV HF_TOKEN=${HF_TOKEN}
 
@@ -20,7 +20,7 @@ RUN pip install --no-cache-dir --upgrade pip && \
 # Pre-download the model during build to avoid rate limits at runtime
 # Use the venv Python to ensure cache is in the right location
 COPY scripts/download_model.py .
-RUN /app/venv/bin/python download_model.py || echo "Model download failed, will download at runtime"
+RUN /app/venv/bin/python download_model.py
 
 COPY . .
 
